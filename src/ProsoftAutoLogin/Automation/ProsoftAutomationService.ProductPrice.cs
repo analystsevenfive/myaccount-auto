@@ -1026,26 +1026,83 @@ public sealed partial class ProsoftAutomationService
 
     // ---------------------------------------------------------------- popups
 
-    private static IntPtr FindProcessPopup(Process process, IntPtr exclude)
+    private sealed record PopupInfo(IntPtr Hwnd, string Title, string Message, IReadOnlyDictionary<string, (int X, int Y)> Buttons)
     {
-        var popup = IntPtr.Zero;
+        public bool Has(string name) => Buttons.ContainsKey(name);
+        public override string ToString() => $"Title='{Title}' Message='{Message}' Buttons=[{string.Join(",", Buttons.Keys)}]";
+    }
+
+    private static readonly string[] PopupButtonNames = ["Yes", "No", "OK", "Cancel"];
+
+    /// <summary>
+    /// Finds a message popup of the Prosoft process: standard dialogs (#32770) and PowerBuilder message
+    /// windows (FNWNS380, e.g. "คำเตือน"). A window only counts when it has Yes/No/OK/Cancel buttons, which
+    /// excludes the Find dialog, the product form and Prosoft's hidden frames.
+    /// </summary>
+    private PopupInfo? FindProcessPopup(Process process, IntPtr exclude, UIA3Automation automation)
+    {
+        var candidates = new List<IntPtr>();
         Win32Native.EnumWindows((h, _) =>
         {
             Win32Native.GetWindowThreadProcessId(h, out var pid);
-            if (pid == (uint)process.Id && h != exclude && Win32Native.IsWindowVisible(h) && Win32Native.GetClass(h) == "#32770")
-            {
-                popup = h;
-                return false;
-            }
+            if (pid != (uint)process.Id || h == exclude || !Win32Native.IsWindowVisible(h)) return true;
+            var cls = Win32Native.GetClass(h);
+            var title = Win32Native.GetText(h);
+            if (cls != "#32770" && cls != "FNWNS380") return true;
+            if (title.StartsWith("Find", StringComparison.OrdinalIgnoreCase) || IsProductWindowTitle(title) || Contains(title, "myAccount")) return true;
+            candidates.Add(h);
             return true;
         }, IntPtr.Zero);
-        return popup;
+
+        foreach (var h in candidates)
+        {
+            var buttons = new Dictionary<string, (int X, int Y)>(StringComparer.OrdinalIgnoreCase);
+            var texts = new List<string>();
+            try
+            {
+                foreach (var e in automation.FromHandle(h).FindAllDescendants())
+                {
+                    var name = Safe(() => e.Name).Replace("&", string.Empty).Trim();
+                    if (name.Length == 0) continue;
+                    var r = e.BoundingRectangle;
+                    if (e.ControlType == ControlType.Button && PopupButtonNames.Contains(name, StringComparer.OrdinalIgnoreCase) && !r.IsEmpty)
+                    {
+                        buttons.TryAdd(name, (r.Left + r.Width / 2, r.Top + r.Height / 2));
+                    }
+                    else if (e.ControlType == ControlType.Text)
+                    {
+                        texts.Add(name);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Log($"[Popup] UIA read failed for HWND=0x{h.ToInt64():X}: {ex.Message}");
+            }
+
+            if (buttons.Count == 0) continue;
+
+            var message = string.Join(" ", texts.Concat(GetChildren(h)
+                .Where(c => c.ClassName.Equals("Static", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(c.Text))
+                .Select(c => c.Text.Trim())).Distinct());
+            return new PopupInfo(h, Win32Native.GetText(h), message, buttons);
+        }
+
+        return null;
     }
 
-    private static string ReadPopupMessage(IntPtr popup) =>
-        string.Join(" ", GetChildren(popup)
-            .Where(c => c.ClassName.Equals("Static", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(c.Text))
-            .Select(c => c.Text.Trim()));
+    private static async Task<bool> ClickPopupButtonAsync(PopupInfo popup, string name, CancellationToken cancellationToken)
+    {
+        if (!popup.Buttons.TryGetValue(name, out var pt)) return false;
+        FileLogger.Log($"[Popup] Clicking '{name}' at ({pt.X}, {pt.Y}) on {popup}");
+        Win32Native.SetForegroundWindow(popup.Hwnd);
+        await Task.Delay(80, cancellationToken);
+        await Win32Native.ClickScreenPointAsync(pt.X, pt.Y, cancellationToken);
+        await AutomationWait.UntilAsync(
+            () => !Win32Native.IsWindow(popup.Hwnd) || !Win32Native.IsWindowVisible(popup.Hwnd),
+            TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(100), cancellationToken);
+        return true;
+    }
 
     internal static bool IsProductSaveError(string title, string message)
     {
@@ -1054,51 +1111,48 @@ public sealed partial class ProsoftAutomationService
                                 message.Contains(m, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>Clicks through confirmation popups after Save. Returns null on success or the error text.</summary>
+    /// <summary>
+    /// Handles popups after Save. Yes/No = "confirm save?" → Yes. OK-only with an error/warning marker → Failed.
+    /// Returns null on success or the error text.
+    /// </summary>
     private async Task<string?> HandleProductSavePopupsAsync(
         Process process,
         IntPtr productHwnd,
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
+        using var automation = new UIA3Automation();
         var deadline = DateTime.UtcNow.AddSeconds(3);
         while (DateTime.UtcNow < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var popup = FindProcessPopup(process, productHwnd);
-            if (popup == IntPtr.Zero)
+            var popup = FindProcessPopup(process, productHwnd, automation);
+            if (popup is null)
             {
                 await Task.Delay(200, cancellationToken);
                 continue;
             }
 
-            var title = Win32Native.GetText(popup);
-            var message = ReadPopupMessage(popup);
-            FileLogger.Log($"[ProductSave] Popup HWND=0x{popup.ToInt64():X} Title='{title}' Message='{message}'");
+            FileLogger.Log($"[ProductSave] Popup {popup}");
 
-            var buttons = Win32Native.GetChildButtons(popup);
-            var yes = buttons.FirstOrDefault(b => b.CtrlId == 6 || CompactLabel(b.Text).Equals("Yes", StringComparison.OrdinalIgnoreCase) || CompactLabel(b.Text) == "ใช่");
-            bool isError = IsProductSaveError(title, message);
-
-            if (yes is not null && !isError)
+            if (popup.Has("Yes") && popup.Has("No"))
             {
-                Report(progress, $"ยืนยันการบันทึก: {message}");
-                await ClickDialogButtonCleanlyAsync(yes.Hwnd, popup, isYesButton: true, cancellationToken);
+                Report(progress, $"ยืนยันการบันทึก ({popup.Title}) — กด Yes");
+                await ClickPopupButtonAsync(popup, "Yes", cancellationToken);
                 deadline = DateTime.UtcNow.AddSeconds(4); // wait for a follow-up popup
                 continue;
             }
 
-            var ok = DialogButtons.FindHwnd(popup, isConfirmPrompt: false);
-            if (ok == IntPtr.Zero) ok = Win32Native.FindOkButtonHwnd(popup);
-            if (ok != IntPtr.Zero)
+            var isError = IsProductSaveError(popup.Title, popup.Message);
+            if (!await ClickPopupButtonAsync(popup, "OK", cancellationToken))
             {
-                await ClickDialogButtonCleanlyAsync(ok, popup, isYesButton: false, cancellationToken);
+                await ClickPopupButtonAsync(popup, "Cancel", cancellationToken);
             }
 
             if (isError)
             {
-                var text = string.IsNullOrWhiteSpace(message) ? title : $"{title}: {message}";
-                return $"Prosoft แจ้ง: {text}";
+                var text = string.IsNullOrWhiteSpace(popup.Message) ? popup.Title : $"{popup.Title}: {popup.Message}";
+                return $"Prosoft แจ้ง: {text} — ตรวจสอบรายการนี้ในโปรแกรมอีกครั้ง";
             }
 
             deadline = DateTime.UtcNow.AddSeconds(2);
@@ -1107,17 +1161,21 @@ public sealed partial class ProsoftAutomationService
         return null;
     }
 
+    /// <summary>
+    /// Clears popups left over from a previous item before starting the next one. Prefers "No" so that
+    /// unconfirmed edits (e.g. a price typed for an item that then failed) are discarded, never saved.
+    /// </summary>
     private async Task DismissStrayPopupsAsync(Process process, IntPtr productHwnd, CancellationToken cancellationToken)
     {
+        using var automation = new UIA3Automation();
         for (int i = 0; i < 3; i++)
         {
-            var popup = FindProcessPopup(process, productHwnd);
-            if (popup == IntPtr.Zero) return;
-            FileLogger.Log($"[ProductPrice] Dismissing popup Title='{Win32Native.GetText(popup)}' Message='{ReadPopupMessage(popup)}'");
-            var ok = Win32Native.FindOkButtonHwnd(popup);
-            if (ok == IntPtr.Zero) ok = DialogButtons.FindHwnd(popup, isConfirmPrompt: false);
-            if (ok == IntPtr.Zero) return;
-            await ClickDialogButtonCleanlyAsync(ok, popup, isYesButton: false, cancellationToken);
+            var popup = FindProcessPopup(process, productHwnd, automation);
+            if (popup is null) return;
+            FileLogger.Log($"[ProductPrice] Dismissing stray popup {popup}");
+            if (await ClickPopupButtonAsync(popup, "No", cancellationToken)) continue;
+            if (await ClickPopupButtonAsync(popup, "OK", cancellationToken)) continue;
+            if (!await ClickPopupButtonAsync(popup, "Cancel", cancellationToken)) return;
         }
     }
 
