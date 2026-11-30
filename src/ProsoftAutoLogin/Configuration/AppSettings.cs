@@ -51,6 +51,16 @@ public sealed class ProductPriceOptions
     public List<string> CloseButtonNames { get; set; } = ["Close", "ปิด"];
     public List<string> PriceLevelTabNames { get; set; } = ["Price Level"];
 
+    /// <summary>Value for the Find dialog's "Group by" combo; the dialog may open with nothing selected (0 results).</summary>
+    public string FindGroupByText { get; set; } = "รหัสสินค้า";
+
+    /// <summary>Max wait for the product list Prosoft loads every time the Find dialog opens ("Running...").</summary>
+    public int FindInitialLoadTimeoutSeconds { get; set; } = 240;
+
+    // Fallback click points relative to the Find รหัสสินค้า dialog (790x480).
+    public WindowOffset FindSelectButtonOffset { get; set; } = new() { X = 47, Y = 18, FromBottom = true };
+    public WindowOffset FindCloseButtonOffset { get; set; } = new() { X = 515, Y = 18, FromBottom = true };
+
     // Fallback click points relative to the "กำหนดรหัสสินค้า" window (measured on a 784x480 window).
     public WindowOffset FindButtonOffset { get; set; } = new() { X = 199, Y = 14, FromBottom = true };
     public WindowOffset SaveButtonOffset { get; set; } = new() { X = 74, Y = 14, FromBottom = true };
@@ -58,6 +68,9 @@ public sealed class ProductPriceOptions
 
     /// <summary>Row 1, column "ระดับที่ 1" on the Price Level grid.</summary>
     public WindowOffset PriceLevel1CellOffset { get; set; } = new() { X = 445, Y = 190 };
+
+    /// <summary>รหัสสินค้า field on the form; clicked (nothing typed) so its value can be read for verification.</summary>
+    public WindowOffset CodeFieldOffset { get; set; } = new() { X = 190, Y = 40 };
 
     public bool SaveAfterEachItem { get; set; } = true;
     public int SearchResultWaitMilliseconds { get; set; } = 1500;

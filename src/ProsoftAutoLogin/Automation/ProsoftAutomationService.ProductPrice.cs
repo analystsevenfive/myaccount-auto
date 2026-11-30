@@ -203,9 +203,23 @@ public sealed partial class ProsoftAutomationService
         Win32Native.GetWindowRect(productHwnd, out productRect);
         FocusProductWindow(mainHwnd, productHwnd);
 
-        if (VerifyLoadedItemCode(productHwnd, productElem, item.ItemCode) is false)
+        // SAFETY: only edit the price when the form positively shows the requested code.
+        var verified = VerifyLoadedItemCode(productHwnd, productElem, item.ItemCode);
+        if (verified is null)
         {
-            return "หน้ากำหนดรหัสสินค้าไม่ได้แสดงรหัสที่ค้นหา (ไม่ได้แก้ราคา)";
+            // PowerBuilder only creates a readable Edit for the focused column: click into รหัสสินค้า (read only, nothing typed).
+            var codePt = ToScreenPoint(productRect, opts.CodeFieldOffset);
+            FileLogger.Log($"[VerifyItem] Focusing รหัสสินค้า field at ({codePt.X}, {codePt.Y}) to read it");
+            await Win32Native.ClickScreenPointAsync(codePt.X, codePt.Y, cancellationToken);
+            await Task.Delay(300, cancellationToken);
+            verified = VerifyLoadedItemCode(productHwnd, productElem, item.ItemCode);
+        }
+
+        if (verified is not true)
+        {
+            return verified is false
+                ? "หน้ากำหนดรหัสสินค้าแสดงรหัสอื่น ไม่ใช่รหัสที่ค้นหา (ไม่ได้แก้ราคา)"
+                : "ยืนยันรหัสสินค้าที่โหลดบนหน้าจอไม่ได้ (ไม่ได้แก้ราคา)";
         }
 
         // 3. Price Level tab
@@ -574,12 +588,53 @@ public sealed partial class ProsoftAutomationService
     private async Task<string?> SearchAndSelectProductAsync(IntPtr findHwnd, string itemCode, CancellationToken cancellationToken)
     {
         var children = GetChildren(findHwnd);
-        foreach (var c in children.Where(c => c.ClassName is "Edit" or "ComboBox" or "Button" || c.ClassName.Contains("pbdw", StringComparison.OrdinalIgnoreCase)))
+        foreach (var c in children.Where(c => c.ClassName is "Edit" or "ComboBox" || c.ClassName.Contains("pbdw", StringComparison.OrdinalIgnoreCase)))
         {
-            FileLogger.Log($"   [ProductFind] HWND=0x{c.Hwnd.ToInt64():X} Class='{c.ClassName}' Id={c.Id} Text='{c.Text}' Rect=({c.Rect.Left},{c.Rect.Top},{c.Rect.Right},{c.Rect.Bottom})");
+            FileLogger.Log($"   [ProductFind] HWND=0x{c.Hwnd.ToInt64():X} Class='{c.ClassName}' Id={c.Id} Rect=({c.Rect.Left},{c.Rect.Top},{c.Rect.Right},{c.Rect.Bottom})");
         }
 
-        // The code box is the edit on the "Group by" row (top-most visible edit).
+        using var automation = new UIA3Automation();
+        AutomationElement? dialogElem = null;
+        try { dialogElem = automation.FromHandle(findHwnd); } catch { }
+
+        // 0. Prosoft loads the whole product list when Find opens ("Running..."). Until that finishes the
+        //    combos are empty and any click other than Cancel raises DB error 999, so wait it out.
+        var groupBy = children
+            .Where(c => c.ClassName.Equals("ComboBox", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(c => c.Rect.Top).ThenBy(c => c.Rect.Left)
+            .FirstOrDefault();
+        var loadTimer = Stopwatch.StartNew();
+        var loaded = await AutomationWait.UntilAsync(
+            () =>
+            {
+                // UIA can time out while the dialog is busy loading; keep retrying the handle.
+                if (dialogElem is null)
+                {
+                    try { dialogElem = automation.FromHandle(findHwnd); } catch { return false; }
+                }
+
+                return !ReadFindStatus(dialogElem).Running &&
+                       (groupBy is null || Win32Native.SendMessage(groupBy.Hwnd, Win32Native.CB_GETCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt64() > 0);
+            },
+            TimeSpan.FromSeconds(Math.Max(PriceOptions.TimeoutSeconds, PriceOptions.FindInitialLoadTimeoutSeconds)),
+            TimeSpan.FromMilliseconds(500),
+            cancellationToken);
+        FileLogger.Log($"[ProductFind] Initial load finished={loaded} after {loadTimer.Elapsed.TotalSeconds:0.0}s");
+        if (!loaded)
+        {
+            return $"หน้าต่าง Find ยังโหลดรายการสินค้าไม่เสร็จภายใน {PriceOptions.FindInitialLoadTimeoutSeconds} วินาที";
+        }
+
+        // 1. Group by = รหัสสินค้า (top combo). The dialog can open with nothing selected → 0 results.
+        if (groupBy is not null && !string.IsNullOrWhiteSpace(PriceOptions.FindGroupByText))
+        {
+            if (!await SelectComboItemAsync(findHwnd, groupBy, PriceOptions.FindGroupByText, cancellationToken))
+            {
+                return $"ตั้งค่า Group by = '{PriceOptions.FindGroupByText}' ในหน้าต่าง Find ไม่สำเร็จ";
+            }
+        }
+
+        // 2. Code box: the edit on the "Group by" row (top-most visible edit).
         var codeEdit = children
             .Where(c => c.ClassName.Equals("Edit", StringComparison.OrdinalIgnoreCase) && c.Width > 50 && c.Height > 10 &&
                         !Win32Native.IsChildOfComboBox(c.Hwnd))
@@ -600,7 +655,6 @@ public sealed partial class ProsoftAutomationService
         var typed = Win32Native.GetEditText(codeEdit.Hwnd);
         if (!string.Equals(typed.Trim(), itemCode, StringComparison.OrdinalIgnoreCase))
         {
-            // Fallback: keyboard paste
             await Win32Native.SendKeyCombinationAsync(Win32Native.VK_CONTROL, Win32Native.VK_A, cancellationToken);
             await Win32Native.SendKeyPressAsync(Win32Native.VK_BACK, cancellationToken);
             Win32Native.SetClipboardTextSafe(itemCode);
@@ -610,7 +664,7 @@ public sealed partial class ProsoftAutomationService
         }
         FileLogger.Log($"[ProductFind] Code box text = '{typed}'");
 
-        // Go [>] — green arrow next to "(F2)"; F2 as keyboard fallback.
+        // 3. Go [>] — green arrow next to "(F2)"; F2 as keyboard fallback.
         var f2Label = children.FirstOrDefault(c => c.Id == 1027 || (c.ClassName == "Button" && c.Text.Contains("F2")));
         var goButton = children.FirstOrDefault(c => c.ClassName == "Button" && c.Id == 1019)
                        ?? (f2Label is null ? null : children.FirstOrDefault(c =>
@@ -629,17 +683,37 @@ public sealed partial class ProsoftAutomationService
             await Win32Native.SendKeyPressAsync(Win32Native.VK_F2, cancellationToken);
         }
 
-        await Task.Delay(Math.Max(300, PriceOptions.SearchResultWaitMilliseconds), cancellationToken);
+        // 4. Wait for "Running..." → "All : N". Clicking Select while rows are pending raises DB error 999.
+        await Task.Delay(300, cancellationToken);
+        int? count = null;
+        var searchDone = await AutomationWait.UntilAsync(
+            () =>
+            {
+                var status = ReadFindStatus(dialogElem);
+                if (status.Running) return false;
+                count = status.Count;
+                return status.Count is not null;
+            },
+            TimeSpan.FromSeconds(Math.Max(PriceOptions.TimeoutSeconds, PriceOptions.FindInitialLoadTimeoutSeconds)),
+            TimeSpan.FromMilliseconds(250),
+            cancellationToken);
 
-        var count = ReadFindResultCount(findHwnd);
-        FileLogger.Log($"[ProductFind] Result count label = {(count?.ToString() ?? "unreadable")}");
+        FileLogger.Log($"[ProductFind] Result count = {(count?.ToString() ?? "unreadable")} (done={searchDone})");
+
+        // SAFETY: without a confirmed "All : N" the grid may still hold the full product list, and row 1
+        // would be an unrelated item (this happened: ACE1-AF-PITT3W got SN0511's price). Never guess.
+        if (!searchDone || count is null)
+        {
+            return "อ่านผลการค้นหา (All : N) ไม่ได้ — ไม่เลือกสินค้าเพื่อป้องกันการแก้ราคาผิดตัว";
+        }
+
         if (count == 0)
         {
             return "ไม่พบรหัสสินค้าในระบบ Prosoft";
         }
 
-        // Prefer the exact code cell if UIA exposes the result grid; otherwise row 1.
-        var exactCell = FindExactTextElement(findHwnd, itemCode);
+        // 5. Pick the row: exact code cell if UIA exposes the grid; otherwise row 1.
+        var exactCell = FindExactTextElement(dialogElem, itemCode);
         var dw = children.Where(c => c.ClassName.Contains("pbdw", StringComparison.OrdinalIgnoreCase) && c.Width > 200 && c.Height > 60)
                          .OrderByDescending(c => c.Width * c.Height).FirstOrDefault();
         int rowX, rowY;
@@ -652,53 +726,78 @@ public sealed partial class ProsoftAutomationService
         }
         else
         {
-            Win32Native.GetWindowRect(findHwnd, out var dlgRect);
+            var dlgRect = GetRect(findHwnd);
             rowX = dw is not null ? dw.Rect.Left + 80 : dlgRect.Left + 80;
-            rowY = dw is not null ? dw.Rect.Top + 24 : dlgRect.Top + 115;
+            rowY = dw is not null ? dw.Rect.Top + 24 : dlgRect.Top + 110;
             FileLogger.Log($"[ProductFind] Exact code not readable in grid; selecting row 1 at ({rowX}, {rowY})");
         }
 
         await Win32Native.ClickScreenPointAsync(rowX, rowY, cancellationToken);
-        await Task.Delay(150, cancellationToken);
+        await Task.Delay(200, cancellationToken);
 
-        var selectButton = FindButtonByNames(children, PriceOptions.SelectButtonNames);
-        if (selectButton is not null)
-        {
-            FileLogger.Log($"[ProductFind] Clicking Select at ({selectButton.Center.X}, {selectButton.Center.Y})");
-            await Win32Native.ClickScreenPointAsync(selectButton.Center.X, selectButton.Center.Y, cancellationToken);
-        }
-        else
-        {
-            await Win32Native.DoubleClickScreenPointAsync(rowX, rowY, cancellationToken);
-        }
-
+        // 6. Select
+        await ClickNamedButtonAsync(findHwnd, GetRect(findHwnd), dialogElem, PriceOptions.SelectButtonNames, PriceOptions.FindSelectButtonOffset, "Select", cancellationToken);
         if (await WaitForWindowClosedAsync(findHwnd, TimeSpan.FromSeconds(3), cancellationToken)) return null;
 
-        FileLogger.Log("[ProductFind] Dialog still open after Select; pressing Enter");
-        Win32Native.SetForegroundWindow(findHwnd);
-        await Win32Native.SendKeyPressAsync(Win32Native.VK_RETURN, cancellationToken);
+        FileLogger.Log("[ProductFind] Dialog still open after Select; double-clicking row");
+        await Win32Native.DoubleClickScreenPointAsync(rowX, rowY, cancellationToken);
         if (await WaitForWindowClosedAsync(findHwnd, TimeSpan.FromSeconds(3), cancellationToken)) return null;
 
-        return "เลือกรหัสสินค้าจากหน้าต่าง Find ไม่สำเร็จ (อาจไม่พบรหัสนี้)";
+        return "เลือกรหัสสินค้าจากหน้าต่าง Find ไม่สำเร็จ";
     }
 
-    private static int? ReadFindResultCount(IntPtr findHwnd)
+    /// <summary>Selects a combo item by its text (CB_SETCURSEL + CBN_SELCHANGE), falling back to the keyboard.</summary>
+    private static async Task<bool> SelectComboItemAsync(IntPtr dialogHwnd, ChildInfo combo, string text, CancellationToken cancellationToken)
     {
-        foreach (var c in GetChildren(findHwnd))
-        {
-            var m = Regex.Match(c.Text ?? string.Empty, @"All\s*:\s*(\d+)", RegexOptions.IgnoreCase);
-            if (m.Success && int.TryParse(m.Groups[1].Value, out var n)) return n;
-        }
+        bool IsSet() => Win32Native.GetComboBoxCurrentText(combo.Hwnd).Trim().Equals(text, StringComparison.OrdinalIgnoreCase);
+        if (IsSet()) return true;
 
-        return null;
+        var items = Win32Native.GetComboBoxItems(combo.Hwnd);
+        var index = items.FindIndex(i => i.Trim().Equals(text, StringComparison.OrdinalIgnoreCase));
+        FileLogger.Log($"[ProductFind] Group by items=[{string.Join(" | ", items)}] target='{text}' index={index}");
+        if (index < 0) return false;
+
+        Win32Native.SendMessage(combo.Hwnd, Win32Native.CB_SETCURSEL, (IntPtr)index, IntPtr.Zero);
+        Win32Native.SendMessage(dialogHwnd, Win32Native.WM_COMMAND, (IntPtr)((Win32Native.CBN_SELCHANGE << 16) | (combo.Id & 0xFFFF)), combo.Hwnd);
+        await Task.Delay(200, cancellationToken);
+        if (IsSet()) return true;
+
+        // Keyboard: focus combo, Home, Down×index, Enter
+        Win32Native.SetForegroundWindow(dialogHwnd);
+        await Win32Native.ClickScreenPointAsync(combo.Rect.Left + 25, combo.Center.Y, cancellationToken);
+        await Task.Delay(150, cancellationToken);
+        await Win32Native.SendKeyPressAsync(Win32Native.VK_HOME, cancellationToken);
+        for (int i = 0; i < index; i++) await Win32Native.SendKeyPressAsync(Win32Native.VK_DOWN, cancellationToken);
+        await Win32Native.SendKeyPressAsync(Win32Native.VK_RETURN, cancellationToken);
+        await Task.Delay(200, cancellationToken);
+        var ok = IsSet();
+        FileLogger.Log($"[ProductFind] Group by after keyboard = '{Win32Native.GetComboBoxCurrentText(combo.Hwnd)}' ok={ok}");
+        return ok;
     }
 
-    private static AutomationElement? FindExactTextElement(IntPtr hwnd, string text)
+    /// <summary>Reads the status label at the bottom-right of the Find dialog ("Running..." / "All : N") via UIA.</summary>
+    private static (bool Running, int? Count) ReadFindStatus(AutomationElement? dialogElem)
+    {
+        if (dialogElem is null) return (false, null);
+        try
+        {
+            foreach (var e in dialogElem.FindAllDescendants(cf => cf.ByControlType(ControlType.Button).Or(cf.ByControlType(ControlType.Text))))
+            {
+                var name = Safe(() => e.Name);
+                if (name.Contains("Running", StringComparison.OrdinalIgnoreCase)) return (true, null);
+                var m = Regex.Match(name, @"All\s*:\s*([\d,]+)", RegexOptions.IgnoreCase);
+                if (m.Success && int.TryParse(m.Groups[1].Value.Replace(",", ""), out var n)) return (false, n);
+            }
+        }
+        catch { }
+
+        return (false, null);
+    }
+
+    private static AutomationElement? FindExactTextElement(AutomationElement? root, string text)
     {
         try
         {
-            using var automation = new UIA3Automation();
-            var root = automation.FromHandle(hwnd);
             return root?.FindAllDescendants().FirstOrDefault(e =>
                 e.ControlType != ControlType.Edit &&
                 string.Equals(Safe(() => e.Name).Trim(), text, StringComparison.OrdinalIgnoreCase) &&
@@ -716,15 +815,19 @@ public sealed partial class ProsoftAutomationService
     /// </summary>
     private static bool? VerifyLoadedItemCode(IntPtr productHwnd, AutomationElement? productElem, string itemCode)
     {
+        var editTexts = new List<string>();
         foreach (var c in GetChildren(productHwnd).Where(c => c.ClassName.Equals("Edit", StringComparison.OrdinalIgnoreCase)))
         {
             var text = Win32Native.GetEditText(c.Hwnd).Trim();
+            if (text.Length > 0) editTexts.Add(text);
             if (text.Equals(itemCode, StringComparison.OrdinalIgnoreCase))
             {
                 FileLogger.Log($"[VerifyItem] Loaded item '{itemCode}' confirmed via Win32 edit");
                 return true;
             }
         }
+
+        FileLogger.Log($"[VerifyItem] Edit texts on form: [{string.Join(" | ", editTexts)}] (wanted '{itemCode}')");
 
         try
         {
@@ -744,23 +847,17 @@ public sealed partial class ProsoftAutomationService
         }
         catch { }
 
-        FileLogger.Log($"[VerifyItem] Could not read item code from form; continuing with Find-dialog result for '{itemCode}'");
+        FileLogger.Log($"[VerifyItem] Could not confirm item code on form for '{itemCode}'");
         return null;
     }
 
     private async Task CloseFindDialogAsync(IntPtr findHwnd, CancellationToken cancellationToken)
     {
         if (!Win32Native.IsWindow(findHwnd) || !Win32Native.IsWindowVisible(findHwnd)) return;
-        var close = FindButtonByNames(GetChildren(findHwnd), PriceOptions.CloseButtonNames);
-        if (close is not null)
-        {
-            await Win32Native.ClickScreenPointAsync(close.Center.X, close.Center.Y, cancellationToken);
-        }
-        else
-        {
-            Win32Native.SetForegroundWindow(findHwnd);
-            await Win32Native.SendKeyPressAsync(0x1B /* VK_ESCAPE */, cancellationToken);
-        }
+        using var automation = new UIA3Automation();
+        AutomationElement? dialogElem = null;
+        try { dialogElem = automation.FromHandle(findHwnd); } catch { }
+        await ClickNamedButtonAsync(findHwnd, GetRect(findHwnd), dialogElem, PriceOptions.CloseButtonNames, PriceOptions.FindCloseButtonOffset, "Close", cancellationToken);
 
         await WaitForWindowClosedAsync(findHwnd, TimeSpan.FromSeconds(2), cancellationToken);
     }
@@ -782,11 +879,31 @@ public sealed partial class ProsoftAutomationService
         if (productHwnd != IntPtr.Zero && productHwnd != mainHwnd) Win32Native.SetForegroundWindow(productHwnd);
     }
 
-    private static ChildInfo? FindButtonByNames(IEnumerable<ChildInfo> children, IEnumerable<string> names)
+    /// <summary>
+    /// Finds a child whose caption matches one of the names. Only controls whose centre lies inside
+    /// <paramref name="bounds"/> count: Prosoft keeps hidden duplicates (e.g. a second "Find") off-screen.
+    /// </summary>
+    private static ChildInfo? FindButtonByNames(IEnumerable<ChildInfo> children, IEnumerable<string> names, Win32Native.RECT bounds)
     {
         var keys = names.Select(CompactLabel).Where(k => k.Length > 0).ToList();
-        return children.FirstOrDefault(c => c.Width > 0 && c.Height > 0 &&
-                                            keys.Any(k => CompactLabel(c.Text).Equals(k, StringComparison.OrdinalIgnoreCase)));
+        var matches = children.Where(c => c.Width > 0 && c.Height > 0 &&
+                                          keys.Any(k => CompactLabel(c.Text).Equals(k, StringComparison.OrdinalIgnoreCase)))
+                              .ToList();
+        foreach (var m in matches)
+        {
+            FileLogger.Log($"   [ButtonCandidate] '{m.Text}' HWND=0x{m.Hwnd.ToInt64():X} Class='{m.ClassName}' Id={m.Id} Rect=({m.Rect.Left},{m.Rect.Top},{m.Rect.Right},{m.Rect.Bottom}) inside={IsInside(m.Center, bounds)}");
+        }
+
+        return matches.FirstOrDefault(m => IsInside(m.Center, bounds));
+    }
+
+    internal static bool IsInside((int X, int Y) point, Win32Native.RECT bounds) =>
+        point.X >= bounds.Left && point.X <= bounds.Right && point.Y >= bounds.Top && point.Y <= bounds.Bottom;
+
+    private static Win32Native.RECT GetRect(IntPtr hwnd)
+    {
+        Win32Native.GetWindowRect(hwnd, out var rect);
+        return rect;
     }
 
     private async Task ClickNamedButtonAsync(
@@ -801,7 +918,7 @@ public sealed partial class ProsoftAutomationService
         var nameList = names.ToList();
 
         // 1. Win32 child with matching text (Prosoft toolbar buttons expose their caption)
-        var button = FindButtonByNames(GetChildren(windowHwnd), nameList);
+        var button = FindButtonByNames(GetChildren(windowHwnd), nameList, windowRect);
         if (button is not null)
         {
             FileLogger.Log($"[ClickButton] '{label}' via Win32 HWND=0x{button.Hwnd.ToInt64():X} at ({button.Center.X}, {button.Center.Y})");
@@ -817,11 +934,18 @@ public sealed partial class ProsoftAutomationService
                 var keys = nameList.Select(CompactLabel).ToList();
                 var element = windowElem.FindAllDescendants().FirstOrDefault(e =>
                     keys.Any(k => CompactLabel(Safe(() => e.Name)).Equals(k, StringComparison.OrdinalIgnoreCase)) &&
-                    !e.BoundingRectangle.IsEmpty);
+                    !e.BoundingRectangle.IsEmpty &&
+                    IsInside((e.BoundingRectangle.Left + e.BoundingRectangle.Width / 2, e.BoundingRectangle.Top + e.BoundingRectangle.Height / 2), windowRect));
                 if (element is not null)
                 {
-                    FileLogger.Log($"[ClickButton] '{label}' via UIA '{element.Name}'");
-                    InvokeOrClick(element);
+                    // One real mouse click at the caption centre, exactly like a user. (InvokeOrClick fires
+                    // BM_CLICK + Invoke + Click + ClickAt, which can press Save twice or only focus a label.)
+                    var r = element.BoundingRectangle;
+                    var (cx, cy) = (r.Left + r.Width / 2, r.Top + r.Height / 2);
+                    FileLogger.Log($"[ClickButton] '{label}' via UIA '{element.Name}' → mouse click at ({cx}, {cy})");
+                    Win32Native.SetForegroundWindow(windowHwnd);
+                    await Task.Delay(80, cancellationToken);
+                    await Win32Native.ClickScreenPointAsync(cx, cy, cancellationToken);
                     return;
                 }
             }

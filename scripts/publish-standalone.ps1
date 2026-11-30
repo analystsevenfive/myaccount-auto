@@ -43,12 +43,12 @@ dotnet publish $projectPath `
 $appsettingsSrc = Join-Path $projectRoot "src\ProsoftAutoLogin\appsettings.json"
 Copy-Item -Force $appsettingsSrc (Join-Path $outputDir "appsettings.json")
 
-# Copy input/input.csv
+# Copy input/input_price.csv (price list: รหัสสินค้า, ราคาใหม่)
 $inputDir = Join-Path $outputDir "input"
 New-Item -ItemType Directory -Force -Path $inputDir | Out-Null
-$csvSrc = Join-Path $projectRoot "input\input.csv"
+$csvSrc = Join-Path $projectRoot "input\input_price.csv"
 if (Test-Path $csvSrc) {
-    Copy-Item -Force $csvSrc (Join-Path $inputDir "input.csv")
+    Copy-Item -Force $csvSrc (Join-Path $inputDir "input_price.csv")
 }
 
 # Copy Thai User Guide
@@ -61,9 +61,9 @@ if (Test-Path $guideSrc) {
 $runLines = @(
     "@echo off",
     "chcp 65001 >nul",
-    "title Prosoft Auto Login & Fill",
+    "title Prosoft Auto Price",
     "cd /d ""%~dp0""",
-    "echo Starting Prosoft Auto Login & Fill...",
+    "echo Starting Prosoft Auto Price...",
     "start """" ""%~dp0ProsoftAutoLogin.exe"""
 )
 $runLines | Set-Content -Path (Join-Path $outputDir "RUN.bat") -Encoding ASCII
@@ -73,7 +73,7 @@ $shortcutLines = @(
     "@echo off",
     "chcp 65001 >nul",
     "echo Creating shortcut on Desktop...",
-    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Login.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoLogin.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Login & Credit Purchase'; $s.Save();""",
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Login.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoLogin.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Login & Price Level Update'; $s.Save();""",
     "echo Shortcut created successfully on Desktop!",
     "pause"
 )
