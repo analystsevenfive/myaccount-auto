@@ -32,51 +32,27 @@ public partial class MainWindow : Window
         var username = UsernameInput.Text?.Trim();
         var password = PasswordInput.Password;
         var profile = ProfileInput.Text?.Trim();
+        var updatePrices = UpdatePriceAfterLoginCheckBox.IsChecked ?? false;
 
-        _loginCancellation = new CancellationTokenSource();
-        SetBusy(true);
-
-        FileLogger.Log("[UI] กด Login Prosoft");
-
-        var progress = new Progress<string>(message =>
+        await RunAsync("Login", async (progress, token) =>
         {
-            StatusText.Text = message;
-            FileLogger.Log($"[Progress] {message}");
+            try
+            {
+                var login = await _automation.LoginAsync(username, password, profile, progress, token);
+                if (!login.IsSuccess || !updatePrices)
+                {
+                    return (login.IsSuccess, login.Message);
+                }
+
+                progress.Report("เข้าสู่ระบบเรียบร้อย กำลังปรับราคาจาก CSV...");
+                var price = await _automation.UpdatePriceLevelsFromCsvAsync(null, progress, token);
+                return (price.IsSuccess, $"Login สำเร็จ — {price.Message}");
+            }
+            finally
+            {
+                PasswordInput.Clear();
+            }
         });
-        var openCreditPurchase = OpenCreditPurchaseCheckBox.IsChecked ?? false;
-        var fillVendorFromCsv = FillVendorFromCsvCheckBox.IsChecked ?? false;
-
-        try
-        {
-            var result = await _automation.LoginAsync(
-                username,
-                password,
-                profile,
-                openCreditPurchase,
-                fillVendorFromCsv,
-                progress,
-                _loginCancellation.Token);
-
-            StatusText.Text = result.Message;
-            FileLogger.Log($"[Result] Success={result.IsSuccess}: {result.Message}");
-        }
-        catch (OperationCanceledException)
-        {
-            StatusText.Text = "ยกเลิกการทำงานแล้ว";
-            FileLogger.Log("[Cancel] ยกเลิกการทำงานแล้ว");
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = $"เกิดข้อผิดพลาด: {ex.Message}";
-            FileLogger.Log($"[Error] {ex.Message}");
-        }
-        finally
-        {
-            PasswordInput.Clear();
-            _loginCancellation?.Dispose();
-            _loginCancellation = null;
-            SetBusy(false);
-        }
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -84,107 +60,49 @@ public partial class MainWindow : Window
         _loginCancellation?.Cancel();
     }
 
-    private async void NavigateCreditPurchaseButton_Click(object sender, RoutedEventArgs e)
+    private async void NavigateProductButton_Click(object sender, RoutedEventArgs e)
     {
-        SetBusy(true);
+        await RunAsync("Navigate", async (progress, token) =>
+        {
+            var result = await _automation.NavigateToProductMasterAsync(progress, token);
+            return (result.IsSuccess, result.Message);
+        });
+    }
+
+    private async void UpdatePriceButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunAsync("Price", async (progress, token) =>
+        {
+            var result = await _automation.UpdatePriceLevelsFromCsvAsync(null, progress, token);
+            return (result.IsSuccess, result.Message);
+        });
+    }
+
+    private async Task RunAsync(
+        string name,
+        Func<IProgress<string>, CancellationToken, Task<(bool IsSuccess, string Message)>> action)
+    {
         _loginCancellation = new CancellationTokenSource();
+        SetBusy(true);
+        FileLogger.Log($"[UI] Start {name}");
 
         var progress = new Progress<string>(message => StatusText.Text = message);
 
         try
         {
-            var result = await _automation.NavigateToCreditPurchaseAsync(
-                progress,
-                _loginCancellation.Token);
-
-            StatusText.Text = result.Message;
-        }
-        catch (OperationCanceledException)
-        {
-            StatusText.Text = "ยกเลิกการเปิดหน้าซื้อเชื่อแล้ว";
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = $"เกิดข้อผิดพลาด: {ex.Message}";
-        }
-        finally
-        {
-            _loginCancellation?.Dispose();
-            _loginCancellation = null;
-            SetBusy(false);
-        }
-    }
-
-    private async void FillVendorButton_Click(object sender, RoutedEventArgs e)
-    {
-        SetBusy(true);
-        _loginCancellation = new CancellationTokenSource();
-
-        var progress = new Progress<string>(message =>
-        {
+            var (isSuccess, message) = await action(progress, _loginCancellation.Token);
             StatusText.Text = message;
-            FileLogger.Log($"[Progress] {message}");
-        });
-
-        try
-        {
-            var result = await _automation.FillVendorFromCsvAsync(
-                null,
-                progress,
-                _loginCancellation.Token);
-
-            StatusText.Text = result.Message;
-            FileLogger.Log($"[Vendor Result] Success={result.IsSuccess}: {result.Message}");
+            FileLogger.Log($"[{name} Result] Success={isSuccess}: {message}");
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = "ยกเลิกการกรอกข้อมูลผู้ขายแล้ว";
-            FileLogger.Log("[Cancel] ยกเลิกการกรอกข้อมูลผู้ขาย");
+            StatusText.Text = "ยกเลิกการทำงานแล้ว";
+            FileLogger.Log($"[Cancel] {name}");
         }
         catch (Exception ex)
         {
             StatusText.Text = $"เกิดข้อผิดพลาด: {ex.Message}";
-            FileLogger.Log($"[Vendor Error] {ex.Message}");
-        }
-        finally
-        {
-            _loginCancellation?.Dispose();
-            _loginCancellation = null;
-            SetBusy(false);
-        }
-    }
-
-    private async void ProcessGlButton_Click(object sender, RoutedEventArgs e)
-    {
-        SetBusy(true);
-        _loginCancellation = new CancellationTokenSource();
-
-        var progress = new Progress<string>(message =>
-        {
-            StatusText.Text = message;
-            FileLogger.Log($"[Progress] {message}");
-        });
-
-        try
-        {
-            var result = await _automation.ProcessGlAndSaveAsync(
-                null,
-                true,
-                progress,
-                _loginCancellation.Token);
-
-            StatusText.Text = result.Message;
-            FileLogger.Log($"[GL Result] Success={result.IsSuccess}: {result.Message}");
-        }
-        catch (OperationCanceledException)
-        {
-            StatusText.Text = "ยกเลิกการทำงานแท็บ GL แล้ว";
-            FileLogger.Log("[Cancel] ยกเลิกการทำงานแท็บ GL");
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = $"เกิดข้อผิดพลาด: {ex.Message}";
-            FileLogger.Log($"[GL Error] {ex.Message}");
+            FileLogger.Log($"[{name} Error] {ex.Message}");
         }
         finally
         {
@@ -252,15 +170,13 @@ public partial class MainWindow : Window
     {
         LoginButton.IsEnabled = !isBusy;
         LaunchProsoftButton.IsEnabled = !isBusy;
-        NavigateCreditPurchaseButton.IsEnabled = !isBusy;
-        FillVendorButton.IsEnabled = !isBusy;
-        ProcessGlButton.IsEnabled = !isBusy;
+        NavigateProductButton.IsEnabled = !isBusy;
+        UpdatePriceButton.IsEnabled = !isBusy;
         ExportButton.IsEnabled = !isBusy;
         CancelButton.IsEnabled = isBusy && _loginCancellation is not null && !_loginCancellation.IsCancellationRequested;
         PasswordInput.IsEnabled = !isBusy;
         UsernameInput.IsEnabled = !isBusy;
         ProfileInput.IsEnabled = !isBusy;
-        OpenCreditPurchaseCheckBox.IsEnabled = !isBusy;
-        FillVendorFromCsvCheckBox.IsEnabled = !isBusy;
+        UpdatePriceAfterLoginCheckBox.IsEnabled = !isBusy;
     }
 }

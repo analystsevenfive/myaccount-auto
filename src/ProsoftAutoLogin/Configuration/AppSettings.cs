@@ -7,47 +7,60 @@ public sealed class AppSettings
     public ProsoftOptions Prosoft { get; set; } = new();
 }
 
-public sealed class NavigationOptions
+/// <summary>
+/// A click point relative to a window rectangle. X is measured from the left edge;
+/// Y is measured from the top edge, or from the bottom edge when FromBottom is true.
+/// Used only as a last-resort fallback after UIA / Win32 text lookup fails.
+/// </summary>
+public sealed class WindowOffset
 {
-    public string ModuleName { get; set; } = "Purchase Order";
-    public string SubModuleName { get; set; } = "PO Data Entry";
-    public string TargetAction { get; set; } = "ซื้อเชื่อ";
-    public int NavigationTimeoutSeconds { get; set; } = 15;
-    public List<string> ModuleAliases { get; set; } = ["Purchase Order", "จัดซื้อ", "ระบบจัดซื้อ"];
-    public List<string> SubModuleAliases { get; set; } = ["PO Data Entry", "บันทึกข้อมูลประจำวัน", "บันทึกประจำวัน"];
-    public List<string> TargetActionAliases { get; set; } = ["ซื้อเชื่อ", "Credit Purchase"];
+    public int X { get; set; }
+    public int Y { get; set; }
+    public bool FromBottom { get; set; }
 }
 
-public sealed class VendorInputOptions
+/// <summary>
+/// Flow: Enterprise Manager → IC Setup → กำหนดรหัสสินค้า → Find → (รหัสสินค้า) → Go → Select
+/// → แท็บ Price Level → แถว 1 ระดับที่ 1 = ราคาใหม่ → Save
+/// </summary>
+public sealed class ProductPriceOptions
 {
-    public string CsvPath { get; set; } = "input/input.csv";
-    public string VendorNameColumn { get; set; } = "ชื่อผู้ขาย";
-    public string VendorCodeColumn { get; set; } = "รหัสผู้ขาย";
-    public string DocumentNumberColumn { get; set; } = "เลขที่เอกสาร";
-    public string TaxInvoiceNumberColumn { get; set; } = "เลขที่ใบกำกับ";
-    public string DeliveryOrderNumberColumn { get; set; } = "เลขที่ใบส่งของ";
-    public string TaxInvoiceDateColumn { get; set; } = "วันที่ใบกำกับ";
-    public string DeliveryOrderDateColumn { get; set; } = "วันที่ใบส่งของ";
+    public string CsvPath { get; set; } = "input/input_price.csv";
     public string ItemCodeColumn { get; set; } = "รหัสสินค้า";
-    public string QuantityColumn { get; set; } = "จำนวน";
-    public string UnitPriceColumn { get; set; } = "ราคาต่อหน่วย";
-    public string WarehouseColumn { get; set; } = "คลัง";
-    public string LocationColumn { get; set; } = "ที่เก็บ";
-    public string DiscountColumn { get; set; } = "ส่วนลด";
-    public string SearchByOption { get; set; } = "ชื่อผู้ขาย";
-    public List<string> FindDialogTitleContains { get; set; } = ["Find", "ผู้ขาย"];
-    public string StatusColumn { get; set; } = "status approve";
-    public string RequiredStatus { get; set; } = "Approved";
-    public string DefaultWarehouse { get; set; } = "BK";
-    public string DefaultLocation { get; set; } = "BKW";
-    public int TimeoutSeconds { get; set; } = 15;
-}
+    public string PriceColumn { get; set; } = "ราคาระดับ1";
+    public List<string> PriceColumnAliases { get; set; } =
+        ["ราคาระดับ 1", "ระดับที่ 1", "ราคาขาย", "ราคาใหม่", "PriceLevel1", "Price"];
 
-public sealed class GlOptions
-{
-    public string DefaultDepartment { get; set; } = "INTER";
-    public bool AutoSaveAfterGl { get; set; } = true;
-    public List<string> FindDepartmentDialogTitleContains { get; set; } = ["Find", "แผนก"];
+    public List<string> ModuleAliases { get; set; } = ["Enterprise Manager"];
+    public List<string> SubModuleAliases { get; set; } = ["IC Setup"];
+    public List<string> TargetAliases { get; set; } = ["กำหนดรหัสสินค้า"];
+
+    /// <summary>Names containing any of these are never treated as the target (e.g. กำหนดรหัสสินค้าบริการ).</summary>
+    public List<string> TargetExcludeContains { get; set; } = ["บริการ"];
+
+    /// <summary>Zero-based position of "กำหนดรหัสสินค้า" among the IC Setup icons (keyboard fallback).</summary>
+    public int TargetIconIndex { get; set; } = 0;
+
+    /// <summary>Fallback double-click point relative to the PBListView rectangle.</summary>
+    public WindowOffset TargetIconOffset { get; set; } = new() { X = 45, Y = 30 };
+
+    public List<string> FindDialogTitleContains { get; set; } = ["Find", "ค้นหา"];
+    public List<string> FindButtonNames { get; set; } = ["Find", "ค้นหา"];
+    public List<string> SaveButtonNames { get; set; } = ["Save", "บันทึก"];
+    public List<string> SelectButtonNames { get; set; } = ["Select", "เลือก"];
+    public List<string> CloseButtonNames { get; set; } = ["Close", "ปิด"];
+    public List<string> PriceLevelTabNames { get; set; } = ["Price Level"];
+
+    // Fallback click points relative to the "กำหนดรหัสสินค้า" window (measured on a 784x480 window).
+    public WindowOffset FindButtonOffset { get; set; } = new() { X = 199, Y = 14, FromBottom = true };
+    public WindowOffset SaveButtonOffset { get; set; } = new() { X = 74, Y = 14, FromBottom = true };
+    public WindowOffset PriceLevelTabOffset { get; set; } = new() { X = 232, Y = 66, FromBottom = true };
+
+    /// <summary>Row 1, column "ระดับที่ 1" on the Price Level grid.</summary>
+    public WindowOffset PriceLevel1CellOffset { get; set; } = new() { X = 445, Y = 190 };
+
+    public bool SaveAfterEachItem { get; set; } = true;
+    public int SearchResultWaitMilliseconds { get; set; } = 1500;
     public int TimeoutSeconds { get; set; } = 15;
 }
 
@@ -69,11 +82,7 @@ public sealed class ProsoftOptions
 
     public int PollIntervalMilliseconds { get; set; } = 150;
 
-    public NavigationOptions Navigation { get; set; } = new();
-
-    public VendorInputOptions VendorInput { get; set; } = new();
-
-    public GlOptions Gl { get; set; } = new();
+    public ProductPriceOptions ProductPrice { get; set; } = new();
 
     public List<ControlSelector> UserNameSelectors { get; set; } =
     [

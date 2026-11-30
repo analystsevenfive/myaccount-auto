@@ -22,35 +22,14 @@ public interface IProsoftAutomationService
         IProgress<string>? progress,
         CancellationToken cancellationToken);
 
-    Task<LoginResult> LoginAsync(
-        string? username,
-        string? password,
-        string? profile,
-        bool openCreditPurchase,
+    /// <summary>Enterprise Manager → IC Setup → กำหนดรหัสสินค้า</summary>
+    Task<NavigationResult> NavigateToProductMasterAsync(
         IProgress<string>? progress,
         CancellationToken cancellationToken);
 
-    Task<LoginResult> LoginAsync(
-        string? username,
-        string? password,
-        string? profile,
-        bool openCreditPurchase,
-        bool fillVendorFromCsv,
-        IProgress<string>? progress,
-        CancellationToken cancellationToken);
-
-    Task<NavigationResult> NavigateToCreditPurchaseAsync(
-        IProgress<string>? progress,
-        CancellationToken cancellationToken);
-
-    Task<VendorFillResult> FillVendorFromCsvAsync(
+    /// <summary>For each CSV row: Find รหัสสินค้า → Price Level → ระดับที่ 1 → Save.</summary>
+    Task<PriceUpdateResult> UpdatePriceLevelsFromCsvAsync(
         string? csvPath,
-        IProgress<string>? progress,
-        CancellationToken cancellationToken);
-
-    Task<VendorFillResult> ProcessGlAndSaveAsync(
-        string? department,
-        bool save,
         IProgress<string>? progress,
         CancellationToken cancellationToken);
 

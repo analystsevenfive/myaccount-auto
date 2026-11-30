@@ -21,7 +21,7 @@
             <TextBlock Text="Prosoft Auto Login"
                        FontSize="24"
                        FontWeight="SemiBold" />
-            <TextBlock Text="MVP — เข้าสู่ระบบ Prosoft และเปิดหน้าซื้อเชื่ออัตโนมัติ"
+            <TextBlock Text="เข้าสู่ระบบ Prosoft และปรับราคาระดับที่ 1 (Price Level) จาก CSV"
                        Margin="0,4,0,0"
                        Foreground="#666666" />
         </StackPanel>
@@ -54,21 +54,15 @@
                        Margin="0,4,0,0"
                        FontSize="12"
                        Foreground="#777777" />
-            <CheckBox x:Name="OpenCreditPurchaseCheckBox"
-                      Content="เปิดหน้าซื้อเชื่อ (PO Data Entry) อัตโนมัติหลัง Login"
+            <CheckBox x:Name="UpdatePriceAfterLoginCheckBox"
+                      Content="ปรับราคาจาก CSV อัตโนมัติหลัง Login (input/input_price.csv)"
                       IsChecked="True"
                       Margin="0,8,0,0"
-                      FontWeight="Medium" />
-            <CheckBox x:Name="FillVendorFromCsvCheckBox"
-                      Content="กรอกรหัสผู้ขายจาก CSV อัตโนมัติ (input/input.csv)"
-                      IsChecked="True"
-                      Margin="0,6,0,0"
                       FontWeight="Medium" />
         </StackPanel>
 
         <Grid Grid.Row="2" Margin="0,0,0,16">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
@@ -84,38 +78,28 @@
                     BorderThickness="0"
                     Margin="0,0,5,0"
                     Click="LoginButton_Click" />
-            <Button x:Name="NavigateCreditPurchaseButton"
+            <Button x:Name="NavigateProductButton"
                     Grid.Column="1"
-                    Content="เปิดหน้าซื้อเชื่อ"
+                    Content="เปิดหน้ากำหนดรหัสสินค้า"
                     Height="40"
                     FontWeight="SemiBold"
                     Background="#1976D2"
                     Foreground="White"
                     BorderThickness="0"
                     Margin="0,0,5,0"
-                    Click="NavigateCreditPurchaseButton_Click" />
-            <Button x:Name="FillVendorButton"
+                    Click="NavigateProductButton_Click" />
+            <Button x:Name="UpdatePriceButton"
                     Grid.Column="2"
-                    Content="กรอกผู้ขายจาก CSV"
+                    Content="ปรับราคาจาก CSV"
                     Height="40"
                     FontWeight="SemiBold"
                     Background="#2E7D32"
                     Foreground="White"
                     BorderThickness="0"
                     Margin="0,0,5,0"
-                    Click="FillVendorButton_Click" />
-            <Button x:Name="ProcessGlButton"
-                    Grid.Column="3"
-                    Content="แท็บ GL &amp; Save"
-                    Height="40"
-                    FontWeight="SemiBold"
-                    Background="#7B1FA2"
-                    Foreground="White"
-                    BorderThickness="0"
-                    Margin="0,0,5,0"
-                    Click="ProcessGlButton_Click" />
+                    Click="UpdatePriceButton_Click" />
             <Button x:Name="CancelButton"
-                    Grid.Column="4"
+                    Grid.Column="3"
                     Content="Cancel"
                     Height="40"
                     MinWidth="65"
@@ -133,14 +117,14 @@
             <StackPanel>
                 <TextBlock Text="Status" FontWeight="SemiBold" />
                 <TextBlock x:Name="StatusText"
-                           Text="พร้อม — กด Login, เปิดหน้าซื้อเชื่อ, กรอกผู้ขายจาก CSV หรือ แท็บ GL &amp; Save ได้ทันที"
+                           Text="พร้อม — กด Login, เปิดหน้ากำหนดรหัสสินค้า หรือ ปรับราคาจาก CSV ได้ทันที"
                            Margin="0,4,0,0"
                            TextWrapping="Wrap" />
             </StackPanel>
         </Border>
 
         <TextBlock Grid.Row="4"
-                   Text="ถ้าเปิดหน้าซื้อเชื่อไว้อยู่แล้ว สามารถกดปุ่ม 'กรอกผู้ขายจาก CSV' (ระบบจะกรอกผู้ขาย, ภาษี NOVAT, หัวเอกสาร, สินค้า, แท็บ GL แผนก INTER และ Save ให้จบครบวงจร) หรือกด 'แท็บ GL &amp; Save' แยกเฉพาะส่วน GL ได้ทันที"
+                   Text="ขั้นตอน: Enterprise Manager → IC Setup → กำหนดรหัสสินค้า → Find (ใส่รหัสสินค้า แล้วกด [&gt;]) → Select → แท็บ Price Level → แถว 1 ระดับที่ 1 = ราคาใหม่ → Save. ไฟล์ input/input_price.csv ต้องมีคอลัมน์ รหัสสินค้า และ ราคาระดับ1 (หรือ ราคาใหม่); ผลลัพธ์จะถูกเขียนในคอลัมน์ Status"
                    TextWrapping="Wrap"
                    FontSize="12"
                    Foreground="#666666" />
