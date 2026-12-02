@@ -7,7 +7,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>ProsoftAutoLogin</AssemblyName>
+    <AssemblyName>ProsoftAutoPrice</AssemblyName>
     <RootNamespace>ProsoftAutoLogin</RootNamespace>
   </PropertyGroup>
 

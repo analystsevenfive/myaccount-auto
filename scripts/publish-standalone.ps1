@@ -9,15 +9,15 @@ if (Test-Path (Join-Path $dotnetHome "dotnet.exe")) {
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $projectPath = Join-Path $projectRoot "src\ProsoftAutoLogin\ProsoftAutoLogin.csproj"
 $distDir = Join-Path $projectRoot "dist"
-$outputDir = Join-Path $distDir "ProsoftAutoLogin"
-$zipPath = Join-Path $distDir "ProsoftAutoLogin-Portable.zip"
+$outputDir = Join-Path $distDir "ProsoftAutoPrice"
+$zipPath = Join-Path $distDir "ProsoftAutoPrice-Portable.zip"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " Building Self-Contained Standalone Package for Windows..." -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # Stop any running instance
-Get-Process -Name ProsoftAutoLogin -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name ProsoftAutoPrice,ProsoftAutoLogin -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 300
 
 # Clean old dist folder if exists
@@ -64,7 +64,7 @@ $runLines = @(
     "title Prosoft Auto Price",
     "cd /d ""%~dp0""",
     "echo Starting Prosoft Auto Price...",
-    "start """" ""%~dp0ProsoftAutoLogin.exe"""
+    "start """" ""%~dp0ProsoftAutoPrice.exe"""
 )
 $runLines | Set-Content -Path (Join-Path $outputDir "RUN.bat") -Encoding ASCII
 
@@ -73,7 +73,7 @@ $shortcutLines = @(
     "@echo off",
     "chcp 65001 >nul",
     "echo Creating shortcut on Desktop...",
-    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Price.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoLogin.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Price - Price Level Update'; $s.Save();""",
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Price.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoPrice.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Price - Price Level Update'; $s.Save();""",
     "echo Shortcut created successfully on Desktop!",
     "pause"
 )
