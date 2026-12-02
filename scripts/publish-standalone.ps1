@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $dotnetHome = Join-Path $HOME ".dotnet"
 if (Test-Path (Join-Path $dotnetHome "dotnet.exe")) {
@@ -73,7 +73,7 @@ $shortcutLines = @(
     "@echo off",
     "chcp 65001 >nul",
     "echo Creating shortcut on Desktop...",
-    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Price.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoLogin.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Login & Price Level Update'; $s.Save();""",
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Price.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoLogin.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Price - Price Level Update'; $s.Save();""",
     "echo Shortcut created successfully on Desktop!",
     "pause"
 )
