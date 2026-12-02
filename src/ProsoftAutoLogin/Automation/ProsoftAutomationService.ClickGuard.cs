@@ -71,6 +71,24 @@ public sealed partial class ProsoftAutomationService
             $"หน้าต่าง '{cover}' บังจุดที่จะคลิก ({what}) — หยุดทำงานเพื่อไม่ให้กรอกผิดหน้า กรุณาปิด/ย่อหน้าจออื่นใน Prosoft ให้เหลือหน้า 'กำหนดรหัสสินค้า' แล้วลองใหม่");
     }
 
+    /// <summary>
+    /// Keystrokes go to the focused control. When a click only activates a window, Windows hands focus back to the
+    /// previously focused control (e.g. the รหัสสินค้า field), so before typing confirm focus is inside
+    /// <paramref name="container"/> (the Price Level grid). This is what prevents a price from replacing a product code.
+    /// </summary>
+    private static void EnsureFocusWithin(IntPtr container, string what)
+    {
+        var focus = Win32Native.GetFocusedControl(container);
+        if (focus != IntPtr.Zero && (focus == container || Win32Native.IsChild(container, focus))) return;
+
+        var desc = focus == IntPtr.Zero
+            ? "(ไม่มี)"
+            : $"{Win32Native.GetClass(focus)} Id={Win32Native.GetDlgCtrlID(focus)} parent Id={Win32Native.GetDlgCtrlID(Win32Native.GetParent(focus))}";
+        FileLogger.Log($"[FocusGuard] BLOCKED '{what}': focus is {desc}, not inside HWND=0x{container.ToInt64():X} (Id={Win32Native.GetDlgCtrlID(container)})");
+        throw new WrongWindowException(
+            $"เคอร์เซอร์ไม่ได้อยู่ในตาราง Price Level ({what}) — หยุดทำงานโดยไม่พิมพ์และไม่บันทึก เพื่อป้องกันการแก้ช่องอื่น เช่น รหัสสินค้า");
+    }
+
     /// <summary>Keystrokes go to the foreground window, so only send them while the owner is in front.</summary>
     private static async Task EnsureForegroundAsync(IntPtr owner, string what, CancellationToken cancellationToken)
     {

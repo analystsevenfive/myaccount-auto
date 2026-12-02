@@ -241,8 +241,21 @@ public sealed partial class ProsoftAutomationService
         var cell = ToScreenPoint(productRect, opts.PriceLevel1CellOffset);
         FileLogger.Log($"[PriceLevel] Setting row 1 'ระดับที่ 1' = '{item.PriceText}' at ({cell.X}, {cell.Y}) window=({productRect.Left},{productRect.Top},{productRect.Right},{productRect.Bottom})");
         LogVisibleDataWindows(productHwnd);
+
+        // The price grid is the visible DataWindow under the cell point. Typing is only allowed while the keyboard
+        // focus is inside it; otherwise the price could replace another field such as รหัสสินค้า (this happened).
+        var priceGrid = GetChildren(productHwnd)
+            .Where(c => c.ClassName.Contains("pbdw", StringComparison.OrdinalIgnoreCase) && IsInside(cell, c.Rect))
+            .OrderBy(c => c.Width * c.Height)
+            .FirstOrDefault();
+        if (priceGrid is null)
+        {
+            return "ไม่พบตาราง Price Level ที่ตำแหน่งช่องราคา (ไม่ได้แก้ราคา)";
+        }
+        FileLogger.Log($"[PriceLevel] Price grid HWND=0x{priceGrid.Hwnd.ToInt64():X} Id={priceGrid.Id}");
+
         Report(progress, $"{tag}: กรอกราคาระดับที่ 1 = {item.PriceText}...");
-        await SetFieldTextSafeAsync(cell.X, cell.Y, item.PriceText, cancellationToken, productHwnd);
+        await SetFieldTextSafeAsync(cell.X, cell.Y, item.PriceText, cancellationToken, productHwnd, priceGrid.Hwnd);
         await Task.Delay(250, cancellationToken);
 
         if (!opts.SaveAfterEachItem)

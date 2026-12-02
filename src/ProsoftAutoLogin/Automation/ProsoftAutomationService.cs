@@ -1412,8 +1412,21 @@ public sealed partial class ProsoftAutomationService : IProsoftAutomationService
         int y,
         string text,
         CancellationToken cancellationToken,
-        IntPtr targetHwnd = default)
+        IntPtr targetHwnd = default,
+        IntPtr focusContainer = default)
     {
+        void CheckFocus(string what)
+        {
+            if (focusContainer != IntPtr.Zero) EnsureFocusWithin(focusContainer, what);
+        }
+
+        // The first click on an inactive window may only activate it (focus returns to the last control),
+        // so make sure the window is already in front before clicking the cell.
+        if (targetHwnd != IntPtr.Zero)
+        {
+            await EnsureForegroundAsync(targetHwnd, "เตรียมกรอกราคา", cancellationToken);
+        }
+
         // 1. Ensure English keyboard layout so shortcut and navigation keys behave consistently
         if (targetHwnd != IntPtr.Zero)
         {
@@ -1448,6 +1461,9 @@ public sealed partial class ProsoftAutomationService : IProsoftAutomationService
             await Win32Native.DoubleClickScreenPointAsync(x, y, cancellationToken);
             await Task.Delay(80, cancellationToken);
         }
+
+        // Nothing has been typed yet: refuse if the cursor is not in the price grid.
+        CheckFocus("ก่อนลบค่าเดิม");
 
         // 4. Robust multi-stage clear (PowerBuilder DataWindow doesn't always honor Ctrl+A):
         //    a) Ctrl+A -> Backspace
@@ -1488,11 +1504,13 @@ public sealed partial class ProsoftAutomationService : IProsoftAutomationService
         {
             await EnsureForegroundAsync(targetHwnd, "วางราคา", cancellationToken);
         }
+        CheckFocus("ก่อนวางราคา");
         Win32Native.SetClipboardTextSafe(text);
         await Win32Native.SendKeyCombinationAsync(Win32Native.VK_CONTROL, Win32Native.VK_V, cancellationToken);
         await Task.Delay(100, cancellationToken);
 
         // 6. Commit to DataWindow buffer
+        CheckFocus("ก่อนยืนยันราคา");
         await Win32Native.SendKeyPressAsync(Win32Native.VK_TAB, cancellationToken);
     }
 

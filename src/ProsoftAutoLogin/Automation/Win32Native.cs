@@ -72,6 +72,32 @@ internal static class Win32Native
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hwndActive;
+        public IntPtr hwndFocus;
+        public IntPtr hwndCapture;
+        public IntPtr hwndMenuOwner;
+        public IntPtr hwndMoveSize;
+        public IntPtr hwndCaret;
+        public RECT rcCaret;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+    /// <summary>The control that has keyboard focus in the GUI thread owning <paramref name="anyWindowOfThatThread"/>.</summary>
+    public static IntPtr GetFocusedControl(IntPtr anyWindowOfThatThread)
+    {
+        var thread = GetWindowThreadProcessId(anyWindowOfThatThread, out _);
+        var info = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
+        return thread != 0 && GetGUIThreadInfo(thread, ref info) ? info.hwndFocus : IntPtr.Zero;
+    }
+
     /// <summary>
     /// SetForegroundWindow is silently refused when the caller is not the foreground process (e.g. right after
     /// Prosoft became active). Temporarily sharing input state with the current foreground thread lifts that lock.
