@@ -26,8 +26,7 @@ public sealed partial class ProsoftAutomationService
     {
         var root = Win32Native.GetAncestor(owner, Win32Native.GA_ROOT);
         if (root == IntPtr.Zero) root = owner;
-        Win32Native.SetForegroundWindow(root);
-        Win32Native.BringWindowToTop(root);
+        Win32Native.ForceForeground(root);
         if (root != owner) Win32Native.BringWindowToTop(owner);
     }
 

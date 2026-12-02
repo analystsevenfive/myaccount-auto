@@ -890,8 +890,8 @@ public sealed partial class ProsoftAutomationService
 
     private static void FocusProductWindow(IntPtr mainHwnd, IntPtr productHwnd)
     {
-        if (mainHwnd != IntPtr.Zero) Win32Native.SetForegroundWindow(mainHwnd);
-        if (productHwnd != IntPtr.Zero && productHwnd != mainHwnd) Win32Native.SetForegroundWindow(productHwnd);
+        if (mainHwnd != IntPtr.Zero) Win32Native.ForceForeground(mainHwnd);
+        if (productHwnd != IntPtr.Zero && productHwnd != mainHwnd) Win32Native.ForceForeground(productHwnd);
     }
 
     /// <summary>
