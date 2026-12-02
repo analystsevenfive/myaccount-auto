@@ -111,7 +111,17 @@ public sealed partial class ProsoftAutomationService
             {
                 Report(progress, $"{tag}: กำลังปรับราคาระดับที่ 1 เป็น {item.PriceText}...");
                 Win32Native.GetWindowRect(productHwnd, out productRect);
-                error = await UpdateSingleItemPriceAsync(process, mainHwnd, productHwnd, productRect, productElem, item, tag, progress, cancellationToken);
+                try
+                {
+                    error = await UpdateSingleItemPriceAsync(process, mainHwnd, productHwnd, productRect, productElem, item, tag, progress, cancellationToken);
+                }
+                catch (WrongWindowException ex)
+                {
+                    // Another screen is in the way: stop the whole run rather than type into it.
+                    timer.Stop();
+                    try { PriceCsvReader.UpdateResult(effectivePath, item, timer.Elapsed, $"Failed: {ex.Message}"); } catch { }
+                    return PriceUpdateResult.Error($"{tag}: {ex.Message}", succeeded, failures.Count + 1);
+                }
             }
 
             timer.Stop();
@@ -210,7 +220,7 @@ public sealed partial class ProsoftAutomationService
             // PowerBuilder only creates a readable Edit for the focused column: click into รหัสสินค้า (read only, nothing typed).
             var codePt = ToScreenPoint(productRect, opts.CodeFieldOffset);
             FileLogger.Log($"[VerifyItem] Focusing รหัสสินค้า field at ({codePt.X}, {codePt.Y}) to read it");
-            await Win32Native.ClickScreenPointAsync(codePt.X, codePt.Y, cancellationToken);
+            await GuardedClickAsync(productHwnd, codePt.X, codePt.Y, "ช่องรหัสสินค้า", cancellationToken);
             await Task.Delay(300, cancellationToken);
             verified = VerifyLoadedItemCode(productHwnd, productElem, item.ItemCode);
         }
@@ -369,8 +379,9 @@ public sealed partial class ProsoftAutomationService
         FileLogger.Log($"[ProductNav] PBListView HWND=0x{listHwnd.ToInt64():X} Rect=({listRect.Left},{listRect.Top},{listRect.Right},{listRect.Bottom})");
 
         // Keyboard: focus list (click empty corner), Home → Right×index → Enter
-        await Win32Native.ClickScreenPointAsync(listRect.Right - 15, listRect.Bottom - 15, cancellationToken);
+        await GuardedClickAsync(listHwnd, listRect.Right - 15, listRect.Bottom - 15, "รายการไอคอน IC Setup", cancellationToken);
         await Task.Delay(150, cancellationToken);
+        await EnsureForegroundAsync(listHwnd, "เลือกไอคอนกำหนดรหัสสินค้า", cancellationToken);
         await Win32Native.SendKeyPressAsync(Win32Native.VK_HOME, cancellationToken);
         for (int i = 0; i < PriceOptions.TargetIconIndex; i++)
         {
@@ -385,7 +396,7 @@ public sealed partial class ProsoftAutomationService
         FileLogger.Log($"[ProductNav] Fallback double-click target icon at ({pt.X}, {pt.Y})");
         if (FindProductWindowByWin32(mainHwnd) == IntPtr.Zero)
         {
-            await Win32Native.DoubleClickScreenPointAsync(pt.X, pt.Y, cancellationToken);
+            await GuardedClickAsync(listHwnd, pt.X, pt.Y, "ไอคอนกำหนดรหัสสินค้า", cancellationToken, doubleClick: true);
         }
     }
 
@@ -646,7 +657,7 @@ public sealed partial class ProsoftAutomationService
         }
 
         Win32Native.SetForegroundWindow(findHwnd);
-        await Win32Native.ClickScreenPointAsync(codeEdit.Center.X, codeEdit.Center.Y, cancellationToken);
+        await GuardedClickAsync(findHwnd, codeEdit.Center.X, codeEdit.Center.Y, "ช่องรหัสในหน้าต่าง Find", cancellationToken);
         await Task.Delay(80, cancellationToken);
         Win32Native.SendMessage(codeEdit.Hwnd, Win32Native.WM_SETTEXT, IntPtr.Zero, itemCode);
         Win32Native.SendMessage(findHwnd, Win32Native.WM_COMMAND, (IntPtr)((0x0300 << 16) | (codeEdit.Id & 0xFFFF)), codeEdit.Hwnd);
@@ -655,6 +666,7 @@ public sealed partial class ProsoftAutomationService
         var typed = Win32Native.GetEditText(codeEdit.Hwnd);
         if (!string.Equals(typed.Trim(), itemCode, StringComparison.OrdinalIgnoreCase))
         {
+            await EnsureForegroundAsync(findHwnd, "พิมพ์รหัสในหน้าต่าง Find", cancellationToken);
             await Win32Native.SendKeyCombinationAsync(Win32Native.VK_CONTROL, Win32Native.VK_A, cancellationToken);
             await Win32Native.SendKeyPressAsync(Win32Native.VK_BACK, cancellationToken);
             Win32Native.SetClipboardTextSafe(itemCode);
@@ -675,11 +687,13 @@ public sealed partial class ProsoftAutomationService
         if (goButton is not null)
         {
             FileLogger.Log($"[ProductFind] Clicking Go [>] at ({goButton.Center.X}, {goButton.Center.Y})");
-            await Win32Native.ClickScreenPointAsync(goButton.Center.X, goButton.Center.Y, cancellationToken);
+            await GuardedClickAsync(findHwnd, goButton.Center.X, goButton.Center.Y, "ปุ่ม [>] ในหน้าต่าง Find", cancellationToken);
         }
         else
         {
             FileLogger.Log("[ProductFind] Go button not found; sending F2");
+            // F2 is "Save" on most Prosoft screens: only send it while the Find dialog is in front.
+            await EnsureForegroundAsync(findHwnd, "กด F2 ในหน้าต่าง Find", cancellationToken);
             await Win32Native.SendKeyPressAsync(Win32Native.VK_F2, cancellationToken);
         }
 
@@ -732,7 +746,7 @@ public sealed partial class ProsoftAutomationService
             FileLogger.Log($"[ProductFind] Exact code not readable in grid; selecting row 1 at ({rowX}, {rowY})");
         }
 
-        await Win32Native.ClickScreenPointAsync(rowX, rowY, cancellationToken);
+        await GuardedClickAsync(findHwnd, rowX, rowY, "แถวผลค้นหา", cancellationToken);
         await Task.Delay(200, cancellationToken);
 
         // 6. Select
@@ -740,7 +754,7 @@ public sealed partial class ProsoftAutomationService
         if (await WaitForWindowClosedAsync(findHwnd, TimeSpan.FromSeconds(3), cancellationToken)) return null;
 
         FileLogger.Log("[ProductFind] Dialog still open after Select; double-clicking row");
-        await Win32Native.DoubleClickScreenPointAsync(rowX, rowY, cancellationToken);
+        await GuardedClickAsync(findHwnd, rowX, rowY, "แถวผลค้นหา", cancellationToken, doubleClick: true);
         if (await WaitForWindowClosedAsync(findHwnd, TimeSpan.FromSeconds(3), cancellationToken)) return null;
 
         return "เลือกรหัสสินค้าจากหน้าต่าง Find ไม่สำเร็จ";
@@ -764,8 +778,9 @@ public sealed partial class ProsoftAutomationService
 
         // Keyboard: focus combo, Home, Down×index, Enter
         Win32Native.SetForegroundWindow(dialogHwnd);
-        await Win32Native.ClickScreenPointAsync(combo.Rect.Left + 25, combo.Center.Y, cancellationToken);
+        await GuardedClickAsync(dialogHwnd, combo.Rect.Left + 25, combo.Center.Y, "ช่อง Group by", cancellationToken);
         await Task.Delay(150, cancellationToken);
+        await EnsureForegroundAsync(dialogHwnd, "เลือก Group by", cancellationToken);
         await Win32Native.SendKeyPressAsync(Win32Native.VK_HOME, cancellationToken);
         for (int i = 0; i < index; i++) await Win32Native.SendKeyPressAsync(Win32Native.VK_DOWN, cancellationToken);
         await Win32Native.SendKeyPressAsync(Win32Native.VK_RETURN, cancellationToken);
@@ -922,7 +937,7 @@ public sealed partial class ProsoftAutomationService
         if (button is not null)
         {
             FileLogger.Log($"[ClickButton] '{label}' via Win32 HWND=0x{button.Hwnd.ToInt64():X} at ({button.Center.X}, {button.Center.Y})");
-            await Win32Native.ClickScreenPointAsync(button.Center.X, button.Center.Y, cancellationToken);
+            await GuardedClickAsync(windowHwnd, button.Center.X, button.Center.Y, $"ปุ่ม {label}", cancellationToken);
             return;
         }
 
@@ -945,7 +960,7 @@ public sealed partial class ProsoftAutomationService
                     FileLogger.Log($"[ClickButton] '{label}' via UIA '{element.Name}' → mouse click at ({cx}, {cy})");
                     Win32Native.SetForegroundWindow(windowHwnd);
                     await Task.Delay(80, cancellationToken);
-                    await Win32Native.ClickScreenPointAsync(cx, cy, cancellationToken);
+                    await GuardedClickAsync(windowHwnd, cx, cy, $"ปุ่ม {label}", cancellationToken);
                     return;
                 }
             }
@@ -958,7 +973,7 @@ public sealed partial class ProsoftAutomationService
         // 3. Calibrated offset
         var pt = ToScreenPoint(windowRect, fallback);
         FileLogger.Log($"[ClickButton] '{label}' via offset at ({pt.X}, {pt.Y})");
-        await Win32Native.ClickScreenPointAsync(pt.X, pt.Y, cancellationToken);
+        await GuardedClickAsync(windowHwnd, pt.X, pt.Y, $"ปุ่ม {label}", cancellationToken);
     }
 
     private async Task SwitchToPriceLevelTabAsync(
@@ -1006,7 +1021,7 @@ public sealed partial class ProsoftAutomationService
 
         var pt = ToScreenPoint(productRect, PriceOptions.PriceLevelTabOffset);
         FileLogger.Log($"[PriceLevelTab] Clicking tab header at ({pt.X}, {pt.Y})");
-        await Win32Native.ClickScreenPointAsync(pt.X, pt.Y, cancellationToken);
+        await GuardedClickAsync(productHwnd, pt.X, pt.Y, "แท็บ Price Level", cancellationToken);
 
         if (page is not null)
         {
@@ -1097,7 +1112,7 @@ public sealed partial class ProsoftAutomationService
         FileLogger.Log($"[Popup] Clicking '{name}' at ({pt.X}, {pt.Y}) on {popup}");
         Win32Native.SetForegroundWindow(popup.Hwnd);
         await Task.Delay(80, cancellationToken);
-        await Win32Native.ClickScreenPointAsync(pt.X, pt.Y, cancellationToken);
+        await GuardedClickAsync(popup.Hwnd, pt.X, pt.Y, $"ปุ่ม {name} ใน popup '{popup.Title}'", cancellationToken);
         await AutomationWait.UntilAsync(
             () => !Win32Native.IsWindow(popup.Hwnd) || !Win32Native.IsWindowVisible(popup.Hwnd),
             TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(100), cancellationToken);

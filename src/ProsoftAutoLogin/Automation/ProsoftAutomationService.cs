@@ -1424,13 +1424,30 @@ public sealed partial class ProsoftAutomationService : IProsoftAutomationService
             Win32Native.EnsureEnglishKeyboardLayout(IntPtr.Zero);
         }
 
-        // 2. Click inside edit box to focus and place caret
-        await Win32Native.ClickScreenPointAsync(x, y, cancellationToken);
+        // 2. Click inside edit box to focus and place caret (only if the point is really on the target window)
+        if (targetHwnd != IntPtr.Zero)
+        {
+            await GuardedClickAsync(targetHwnd, x, y, "ช่องราคา", cancellationToken);
+        }
+        else
+        {
+            await Win32Native.ClickScreenPointAsync(x, y, cancellationToken);
+        }
         await Task.Delay(80, cancellationToken);
 
         // 3. Double-click inside box to select word/content in PowerBuilder
-        await Win32Native.DoubleClickScreenPointAsync(x, y, cancellationToken);
-        await Task.Delay(80, cancellationToken);
+        if (targetHwnd != IntPtr.Zero)
+        {
+            await GuardedClickAsync(targetHwnd, x, y, "ช่องราคา", cancellationToken, doubleClick: true);
+            await Task.Delay(80, cancellationToken);
+            // Keystrokes below go to the foreground window: refuse if anything else came to the front.
+            await EnsureForegroundAsync(targetHwnd, "พิมพ์ราคา", cancellationToken);
+        }
+        else
+        {
+            await Win32Native.DoubleClickScreenPointAsync(x, y, cancellationToken);
+            await Task.Delay(80, cancellationToken);
+        }
 
         // 4. Robust multi-stage clear (PowerBuilder DataWindow doesn't always honor Ctrl+A):
         //    a) Ctrl+A -> Backspace
@@ -1467,6 +1484,10 @@ public sealed partial class ProsoftAutomationService : IProsoftAutomationService
         await Task.Delay(50, cancellationToken);
 
         // 5. Set text via clipboard paste
+        if (targetHwnd != IntPtr.Zero)
+        {
+            await EnsureForegroundAsync(targetHwnd, "วางราคา", cancellationToken);
+        }
         Win32Native.SetClipboardTextSafe(text);
         await Win32Native.SendKeyCombinationAsync(Win32Native.VK_CONTROL, Win32Native.VK_V, cancellationToken);
         await Task.Delay(100, cancellationToken);
