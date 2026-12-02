@@ -43,13 +43,13 @@ dotnet publish $projectPath `
 $appsettingsSrc = Join-Path $projectRoot "src\ProsoftAutoLogin\appsettings.json"
 Copy-Item -Force $appsettingsSrc (Join-Path $outputDir "appsettings.json")
 
-# Copy input/input_price.csv (price list: รหัสสินค้า, ราคาใหม่)
+# Create an empty input/input_price.csv template (header only, UTF-8 with BOM so Excel shows Thai).
+# The local input file is NOT copied: its rows/Status belong to this machine's runs.
 $inputDir = Join-Path $outputDir "input"
 New-Item -ItemType Directory -Force -Path $inputDir | Out-Null
-$csvSrc = Join-Path $projectRoot "input\input_price.csv"
-if (Test-Path $csvSrc) {
-    Copy-Item -Force $csvSrc (Join-Path $inputDir "input_price.csv")
-}
+$header = ([char]0x0E23,[char]0x0E2B,[char]0x0E31,[char]0x0E2A,[char]0x0E2A,[char]0x0E34,[char]0x0E19,[char]0x0E04,[char]0x0E49,[char]0x0E32 -join '') + "," +
+          ([char]0x0E23,[char]0x0E32,[char]0x0E04,[char]0x0E32,[char]0x0E43,[char]0x0E2B,[char]0x0E21,[char]0x0E48 -join '')
+[System.IO.File]::WriteAllText((Join-Path $inputDir "input_price.csv"), $header + "`r`n", (New-Object System.Text.UTF8Encoding($true)))
 
 # Copy Thai User Guide
 $guideSrc = Join-Path $projectRoot "docs\USER_GUIDE_TH.txt"
@@ -73,7 +73,7 @@ $shortcutLines = @(
     "@echo off",
     "chcp 65001 >nul",
     "echo Creating shortcut on Desktop...",
-    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Login.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoLogin.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Login & Price Level Update'; $s.Save();""",
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command ""$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Prosoft Auto Price.lnk')); $s.TargetPath = [IO.Path]::Combine('%~dp0', 'ProsoftAutoLogin.exe'); $s.WorkingDirectory = '%~dp0'; $s.Description = 'Prosoft Auto Login & Price Level Update'; $s.Save();""",
     "echo Shortcut created successfully on Desktop!",
     "pause"
 )
